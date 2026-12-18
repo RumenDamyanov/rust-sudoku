@@ -32,12 +32,24 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: Install cargo-tarpaulin
-        uses: taiki-e/install-action@v2.90.16
+        uses: taiki-e/install-action@v2.91.1
         with:
           tool: cargo-tarpaulin
 
       - name: Tests with coverage
-        run: cargo tarpaulin --all-features --out xml --output-dir coverage/
+        # 0.38 defaults to ptrace on x86_64, which fails while launching tests
+        # on the GitHub runner. LLVM coverage does not need ptrace.
+        run: |
+          set +e
+          cargo tarpaulin --engine llvm --all-features --out xml --output-dir coverage/ > tarpaulin.log 2>&1
+          code=$?
+          if [ "$code" -ne 0 ]; then
+            echo "::error::cargo-tarpaulin $(cargo tarpaulin --version 2>/dev/null || echo missing), rustc $(rustc --version)"
+            tail -n 40 tarpaulin.log | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+          fi
+          exit "$code"
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
@@ -53,7 +65,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install cargo-audit
-        uses: taiki-e/install-action@v2.90.16
+        uses: taiki-e/install-action@v2.91.1
         with:
           tool: cargo-audit
 
