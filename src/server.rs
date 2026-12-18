@@ -162,6 +162,7 @@ fn parse_box_dims(s: &str, size: usize) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Board;
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;
@@ -302,5 +303,98 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    async fn post_json(path: &str, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+        let app = create_router();
+        let resp = app
+            .oneshot(
+                Request::post(path)
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = resp.status();
+        let json = body_json(resp.into_body()).await;
+        (status, json)
+    }
+
+    #[tokio::test]
+    async fn test_health_alias() {
+        let app = create_router();
+        let resp = app
+            .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        assert_eq!(json["status"], "ok");
+    }
+
+    #[tokio::test]
+    async fn test_generate_more_branches() {
+        crate::set_rand_seed(7);
+
+        let (status, json) = post_json("/generate", serde_json::json!({"difficulty": ""})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(json.get("puzzle").is_some());
+        assert!(json.get("solution").is_none());
+
+        let (status, json) = post_json(
+            "/generate",
+            serde_json::json!({"difficulty": "hard", "attempts": 2}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(json.get("solution").is_none());
+
+        let (status, json) = post_json("/generate", serde_json::json!({"box": "3x3"})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(json["error"].as_str().unwrap().contains("size and box"));
+
+        let (status, _) =
+            post_json("/generate", serde_json::json!({"size": 26, "box": "2x13"})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, _) =
+            post_json("/generate", serde_json::json!({"size": 4, "box": "2x3"})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        crate::set_rand_seed(1);
+        let (status, json) = post_json(
+            "/generate",
+            serde_json::json!({"size": 4, "box": "2x2", "difficulty": "easy", "attempts": 3}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["size"], 4);
+        assert_eq!(json["boxR"], 2);
+        assert_eq!(json["boxC"], 2);
+    }
+
+    #[tokio::test]
+    async fn test_solve_puzzle_object_and_unsolvable() {
+        let s = "530070000600195000098000060800060003400803001700020006060000280000419005000080079";
+        let board: Board = s.parse().unwrap();
+        let (status, json) = post_json("/solve", serde_json::json!({"puzzle": board})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(json.get("solution").is_some());
+
+        let mut invalid = Board::new();
+        invalid.0[0][0] = 1;
+        invalid.0[0][1] = 1;
+        let (status, _) = post_json("/solve", serde_json::json!({"puzzle": invalid})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let mut stuck = Board::new();
+        for (c, cell) in stuck.0[0].iter_mut().enumerate().skip(1) {
+            *cell = c as u8;
+        }
+        stuck.0[1][0] = 9;
+        let (status, json) = post_json("/solve", serde_json::json!({"puzzle": stuck})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(json["error"], "unsolvable");
     }
 }

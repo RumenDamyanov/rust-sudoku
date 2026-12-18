@@ -1,0 +1,17 @@
+coverage:
+  status:
+    project:
+      default:
+        # Compare against the base commit. A sub-percent move is the coverage
+        # engine recounting lines, not a regression. A larger drop still fails.
+        target: auto
+        threshold: 1%
+    patch:
+      default:
+        target: 80%
+        threshold: 1%
+
+comment:
+  layout: "reach,diff,flags,tree"
+  behavior: default
+  require_changes: false

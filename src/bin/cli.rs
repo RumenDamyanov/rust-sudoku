@@ -254,3 +254,134 @@ fn print_board_to(w: &mut impl Write, b: &Board) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::process::ExitCode;
+
+    use clap::Parser;
+    use rumenx_sudoku::Board;
+
+    use super::{Cli, VERSION, run_cli};
+
+    const PUZZLE: &str =
+        "530070000600195000098000060800060003400803001700020006060000280000419005000080079";
+
+    fn run(args: &[&str]) -> (ExitCode, String, String) {
+        let cli =
+            Cli::try_parse_from(std::iter::once("sudoku-cli").chain(args.iter().copied())).unwrap();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run_cli(&cli, &mut stdout, &mut stderr);
+        (
+            code,
+            String::from_utf8(stdout).unwrap(),
+            String::from_utf8(stderr).unwrap(),
+        )
+    }
+
+    #[test]
+    fn version_prints_and_exits() {
+        let (code, out, err) = run(&["--version"]);
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(out.contains(VERSION));
+        assert!(err.is_empty());
+    }
+
+    #[test]
+    fn solve_and_hint_text_and_json() {
+        let (code, out, _) = run(&["--string", PUZZLE]);
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(out.contains("Solution:"));
+        assert!(out.contains("+-------+-------+-------+"));
+
+        let (code, out, _) = run(&["--string", PUZZLE, "--json"]);
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(out.contains("\"solution\""));
+
+        let (code, out, _) = run(&["--hint", "--string", PUZZLE]);
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(out.contains("Hint:"));
+
+        let (code, out, _) = run(&["--hint", "--string", PUZZLE, "--json"]);
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(out.contains("\"row\""));
+    }
+
+    #[test]
+    fn solve_errors() {
+        let (code, _, err) = run(&["--string", "xxx"]);
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(err.contains("error:"));
+
+        let (code, _, err) = run(&["--file", "/no/such/sudoku-board"]);
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(err.contains("error:"));
+
+        let solved: Board = PUZZLE.parse::<Board>().unwrap().solve().unwrap();
+        let (code, _, err) = run(&["--hint", "--string", &solved.to_string()]);
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(err.contains("no hint"));
+
+        let stuck = format!("012345678900000000{}", "0".repeat(63));
+        let (code, _, err) = run(&["--string", &stuck]);
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(err.contains("unsolvable"));
+    }
+
+    #[test]
+    fn reads_puzzle_from_file() {
+        let path = std::env::temp_dir().join(format!("sudoku-cli-{}-puzzle", std::process::id()));
+        std::fs::write(&path, PUZZLE).unwrap();
+        let (code, out, err) = run(&["--file", path.to_str().unwrap()]);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        assert!(out.contains("Solution:"));
+    }
+
+    #[test]
+    fn generate_classic_and_variable() {
+        rumenx_sudoku::set_rand_seed(42);
+        let (code, out, err) = run(&["--difficulty", "easy", "--attempts", "3"]);
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        assert!(out.contains("Generated"));
+
+        rumenx_sudoku::set_rand_seed(42);
+        let (code, out, err) = run(&[
+            "--difficulty",
+            "easy",
+            "--attempts",
+            "3",
+            "--solve",
+            "--json",
+        ]);
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        assert!(out.contains("\"puzzle\""));
+        assert!(out.contains("\"solution\""));
+
+        rumenx_sudoku::set_rand_seed(1);
+        let (code, out, err) = run(&["--size", "4", "--box", "2x2", "--attempts", "3"]);
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        assert!(out.contains("4x4"));
+
+        rumenx_sudoku::set_rand_seed(1);
+        let (code, out, err) = run(&["--size", "4", "--box", "2x2", "--attempts", "3", "--json"]);
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        assert!(out.contains("\"boxR\""));
+    }
+
+    #[test]
+    fn generate_rejects_bad_options() {
+        let (code, _, err) = run(&["--difficulty", "nope"]);
+        assert_eq!(code, ExitCode::from(2));
+        assert!(err.contains("invalid difficulty"));
+
+        let (code, _, err) = run(&["--box", "2x2"]);
+        assert_eq!(code, ExitCode::from(2));
+        assert!(err.contains("invalid box"));
+
+        let (code, _, err) = run(&["--box", "nope"]);
+        assert_eq!(code, ExitCode::from(2));
+        assert!(err.contains("invalid box"));
+    }
+}
