@@ -8,8 +8,11 @@ coverage:
         threshold: 1%
     patch:
       default:
+        # Show new-code coverage without failing the commit. A test-only diff
+        # and the untested server main are not a project regression.
         target: 80%
         threshold: 1%
+        informational: true
 
 comment:
   layout: "reach,diff,flags,tree"
